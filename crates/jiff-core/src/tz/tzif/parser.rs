@@ -1353,4 +1353,54 @@ mod tests {
         let expected = if cfg!(feature = "tz-fat") { 302 } else { 1 };
         assert_eq!(tzif.transitions.timestamps.len(), expected);
     }
+
+    // Regression test for https://github.com/BurntSushi/jiff/issues/810
+    #[test]
+    fn previous_transition_later_than_posix_rule() {
+        // Mirrors America/Indiana/Winamac: last TZif transition at
+        // 2007-03-11T08:00:00Z (-06 -> -04), while EST5EDT's previous
+        // transition is earlier at 2007-03-11T07:00:00Z.
+        let mut bytes = vec![];
+        push_header(&mut bytes, b'2');
+        push_utc_type_and_designation(&mut bytes);
+        bytes.extend_from_slice(b"TZif2");
+        bytes.extend_from_slice(&[0; 15]);
+        push_u32(&mut bytes, 0); // tzh_ttisutcnt
+        push_u32(&mut bytes, 0); // tzh_ttisstdcnt
+        push_u32(&mut bytes, 0); // tzh_leapcnt
+        push_u32(&mut bytes, 1); // tzh_timecnt
+        push_u32(&mut bytes, 2); // tzh_typecnt
+        push_u32(&mut bytes, 8); // tzh_charcnt
+        let last: i64 = 1_173_600_000; // 2007-03-11T08:00:00Z
+        let next_posix: i64 = 1_194_156_000; // 2007-11-04T06:00:00Z
+        bytes.extend_from_slice(&last.to_be_bytes());
+        bytes.push(1); // transition type index
+        bytes.extend_from_slice(&(-6 * 3600i32).to_be_bytes()); // CST
+        bytes.push(0); // isdst
+        bytes.push(0); // designation offset
+        bytes.extend_from_slice(&(-4 * 3600i32).to_be_bytes()); // EDT
+        bytes.push(1); // isdst
+        bytes.push(4); // designation offset
+        bytes.extend_from_slice(b"CST\0EDT\0");
+        bytes.extend_from_slice(b"\nEST5EDT,M3.2.0,M11.1.0\n");
+
+        let tzif = TimeZone::parse(&bytes).unwrap();
+        let ts = |s| crate::Timestamp::from_second(s).unwrap();
+        assert_eq!(
+            tzif.next_transition(ts(last - 1)).unwrap().timestamp(),
+            ts(last),
+        );
+        assert_eq!(
+            tzif.previous_transition(ts(last + 1)).unwrap().timestamp(),
+            ts(last),
+        );
+        assert_eq!(
+            tzif.previous_transition(ts(next_posix)).unwrap().timestamp(),
+            ts(last),
+        );
+        assert_eq!(
+            tzif.previous_transition(ts(next_posix + 1)).unwrap().timestamp(),
+            ts(next_posix),
+        );
+    }
 }

@@ -3964,6 +3964,68 @@ mod tests {
         }
     }
 
+    // Regression test for https://github.com/BurntSushi/jiff/issues/810
+    #[cfg(any(
+        feature = "tzdb-bundle-always",
+        all(
+            feature = "tzdb-bundle-platform",
+            any(windows, target_family = "wasm"),
+        ),
+    ))]
+    #[test]
+    fn time_zone_tzif_previous_transition_later_than_posix_rule() {
+        use crate::ToSpan;
+
+        let bundled = crate::tz::TimeZoneDatabase::bundled();
+        let tests = [
+            (
+                "America/Indiana/Winamac",
+                "2007-03-11T08:00:00Z",
+                "2007-11-04T06:00:00Z",
+            ),
+            (
+                "America/Metlakatla",
+                "2019-01-20T10:00:00Z",
+                "2019-03-10T11:00:00Z",
+            ),
+            (
+                "America/Ciudad_Juarez",
+                "2022-11-30T06:00:00Z",
+                "2023-03-12T09:00:00Z",
+            ),
+            (
+                "America/Ojinaga",
+                "2022-11-30T06:00:00Z",
+                "2023-03-12T08:00:00Z",
+            ),
+        ];
+        for (name, last, next_posix) in tests {
+            let tz = bundled.get(name).unwrap();
+            let last: Timestamp = last.parse().unwrap();
+            let next_posix: Timestamp = next_posix.parse().unwrap();
+            let before = last.checked_sub(1.second()).unwrap();
+            let after = last.checked_add(1.second()).unwrap();
+            let after_ns = last.checked_add(1.nanosecond()).unwrap();
+            let after_next = next_posix.checked_add(1.second()).unwrap();
+
+            assert_eq!(tz.following(before).next().unwrap().timestamp(), last);
+            assert_eq!(tz.preceding(after).next().unwrap().timestamp(), last);
+            assert_eq!(
+                tz.preceding(after_ns).next().unwrap().timestamp(),
+                last,
+            );
+            assert_ne!(tz.preceding(last).next().unwrap().timestamp(), last);
+            assert_eq!(
+                tz.preceding(next_posix).next().unwrap().timestamp(),
+                last,
+            );
+            assert_eq!(
+                tz.preceding(after_next).next().unwrap().timestamp(),
+                next_posix,
+            );
+        }
+    }
+
     #[cfg(feature = "alloc")]
     #[test]
     fn time_zone_tzif_next_transition() {

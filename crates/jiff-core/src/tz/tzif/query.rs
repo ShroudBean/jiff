@@ -216,23 +216,25 @@ impl TimeZone {
             return None;
         } else if index == self.timestamps().len() - 1 {
             if let Some(ref posix_tz) = self.posix_tz() {
-                // Since the POSIX TZ must be consistent with the last
-                // transition, it must be the case that tzif_last <=
-                // posix_prev_trans in all cases. So the transition according
-                // to the POSIX TZ is always correct here.
+                // Only use the POSIX transition if it is strictly after the
+                // last TZif transition. Otherwise, the last TZif transition is
+                // more recent (or equivalent).
                 //
-                // What if this returns `None` though? I'm not sure in which
-                // cases that could matter, and I think it might be a violation
-                // of the TZif format if it does.
+                // This can return `None` when a zone has eliminated DST (e.g.,
+                // `America/Sao_Paulo`), leaving historical transitions with a
+                // fixed-offset POSIX rule.
                 //
-                // It can return `None`! In the case of a time zone that
-                // has eliminated DST, it might have historical time zone
-                // transitions but a POSIX time zone without DST. (For example,
-                // `America/Sao_Paulo`.) And thus, this would return `None`.
-                // So if it does, we pretend as if the POSIX time zone doesn't
-                // exist.
+                // It can also return a transition earlier than the last TZif
+                // transition when a zone changes its standard offset or DST
+                // rule (e.g., `America/Indiana/Winamac` on 2007-03-11,
+                // `America/Metlakatla` on 2019-01-20, or
+                // `America/Ciudad_Juarez` on 2022-11-30).
                 if let Some(trans) = posix_tz.previous_transition(ts) {
-                    return Some(trans);
+                    if trans.timestamp()
+                        > self.timestamps()[index].to_standard_timestamp()
+                    {
+                        return Some(trans);
+                    }
                 }
             }
             index
